@@ -10,10 +10,10 @@
  *                       buffer can be given back to the camera.
  *
  *   It is included from both C and C++:
- *     src/capture.cpp   C++, talks to libcamera, fills in frame_t   (TODO B3)
- *     src/bufmgr.c      C, implements frame_get / frame_put         (TODO B5)
- *     src/main.c        C, epoll main loop                          (TODO B4)
- *     display / RTP     teammate's code, consumes frame_t
+ *     src/capture.cpp   C++, talks to libcamera, fills in frame_t
+ *     src/bufmgr.c      C, implements frame_get / frame_put
+ *     src/main.c        C, epoll main loop; encoder.c, rtp.c (gateway.h)
+ *     display           teammate's code, consumes frame_t (gateway.h hooks)
  *   Because of that, the file contains a small C/C++ compatibility layer
  *   (see "C / C++ COMPATIBILITY" below).
  *
@@ -157,7 +157,7 @@ typedef atomic_int frame_refcnt_t;
  *               (libcamera SensorTimestamp)            SensorTimestamp)
  *   TS_INGEST   frame handed to our code              capture
  *   TS_ENCODED  H.264 encode finished                 encoder
- *   TS_SENT     packet sent on the network            RTP sender
+ *   TS_SENT     packets sent on the network           RTP sender (main.c)
  *
  *   TS_COUNT is not a timestamp. Enum values start at 0, so the last entry
  *   automatically equals the number of entries before it (4). It is used as
@@ -256,7 +256,7 @@ typedef struct frame {
 } frame_t;
 
 /* --------------------------------------------------------------------------
- * CAPTURE API — implemented in src/capture.cpp (currently a stub, TODO B3)
+ * CAPTURE API — implemented in src/capture.cpp
  * --------------------------------------------------------------------------
  * capture (C++ inside, C outside). cb runs on libcamera's thread.
  *
@@ -306,8 +306,8 @@ void capture_stop(void);
 void capture_close(void);
 
 /* --------------------------------------------------------------------------
- * BUFFER MANAGER — implemented in src/bufmgr.c (currently a stub, TODO B5:
- * atomic_fetch_add / atomic_fetch_sub on refcnt)
+ * BUFFER MANAGER — implemented in src/bufmgr.c
+ * (atomic_fetch_add / atomic_fetch_sub on refcnt)
  * --------------------------------------------------------------------------
  * Reference counting decides when a camera buffer can be reused.
  * One frame can be used by several consumers at the same time (display AND

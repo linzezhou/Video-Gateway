@@ -13,7 +13,10 @@ find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 pkg_check_modules(LIBCAMERA REQUIRED IMPORTED_TARGET libcamera)
 
-set(SRCS src/main.c src/bufmgr.c src/capture.cpp)
+# Display (teammate): add src/display.c here when it exists. main.c finds it
+# through weak symbols (include/gateway.h), so the gateway also builds and runs
+# without it.
+set(SRCS src/main.c src/bufmgr.c src/capture.cpp src/encoder.c src/rtp.c)
 foreach(tgt gateway gateway_baseline)
   add_executable(${tgt} ${SRCS})
   target_include_directories(${tgt} PRIVATE include)

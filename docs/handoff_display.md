@@ -100,3 +100,27 @@ void display_submit(frame_t *f);
   Installing an extra package with `apt install` is fine.
 - Only one person should edit `docs/week0.md` at a time, to avoid merge conflicts. Use `git pull --rebase` before
   editing.
+
+## 7. How to plug the display into the gateway (added 2026-12-01)
+
+The gateway (capture, encoder, RTP) is now implemented. RTP is part of the gateway, so you only need to provide the
+display. You do not need to touch `main.c`. Implement these five functions in `src/display.c` and add the file to
+`SRCS` in `CMakeLists.txt`. They are declared as weak symbols in `include/gateway.h`, so the gateway runs headless
+until your file is linked.
+
+```c
+int  display_open(uint32_t width, uint32_t height, uint32_t fourcc); /* 0 = ok; called once before streaming */
+int  display_fd(void);              /* your DRM fd; main adds it to its epoll (EPOLLIN) */
+void display_dispatch(void);        /* fd readable: call drmHandleEvent(); page-flip handler runs here */
+void display_submit(frame_t *f);    /* new frame; main has already called frame_get(f) for you */
+void display_close(void);           /* frame_put() every frame you still hold */
+```
+
+- Everything is called on the main thread, so calling `frame_put()` inside your page-flip handler is allowed.
+- Ownership is the same as in section 5. The reference `main` takes before `display_submit(f)` is yours. Drop it with
+  `frame_put()` once the following flip has completed.
+- If a flip is still pending when a new frame arrives, the simplest correct behaviour is to release the new frame at
+  once (`frame_put(f)`) and keep showing the current one. Never queue a second flip.
+- `display_open` receives `GW_FMT_YUV420` (`'YU12'`), which is equal to `DRM_FORMAT_YUV420`.
+- Stand-alone testing: `./build/gateway -n` runs capture without the encoder or network. It is a good harness for the
+  display alone.
