@@ -225,6 +225,10 @@ static void on_au(const uint8_t *data, size_t len, uint32_t seq, int keyframe, v
 }
 
 /* ------------------------------------------------------- one camera frame */
+
+/* Track whether the HDMI display initialized successfully. */
+static int display_ready = 0;
+
 static int handle_frame(frame_t *f)
 {
     /* Drop detection: libcamera's sequence numbers are consecutive unless the
@@ -250,10 +254,10 @@ static int handle_frame(frame_t *f)
     t->seq = f->seq;
     t->valid = 1;
     memcpy(t->ts, f->ts_ns, sizeof t->ts);
-
+    
     /* Consumer 1: local display (only if the teammate's module is linked).
      * The reference we take here belongs to display (frame.h contract). */
-    if (display_submit) {
+    if (display_ready && display_submit) {
         frame_get(f);
         display_submit(f);
     }
@@ -403,8 +407,16 @@ int main(int argc, char **argv)
         capture_set_exposure_us(o.shutter_us);
 
     /* 5. Optional display (weak symbols: NULL unless display.c is linked). */
-    if (display_open && display_open(o.width, o.height, GW_FMT_YUV420) == 0 && display_fd)
-        ep_add(ep, display_fd(), EPOLLIN, EV_DISPLAY);
+    if (display_open && display_open(o.width, o.height, GW_FMT_YUV420) == 0) {
+        display_ready = 1;
+        if (display_fd && ep_add(ep, display_fd(), EPOLLIN, EV_DISPLAY) != 0) {
+            perror("gateway: display epoll add");
+            display_ready = 0;
+            if (display_close) display_close();
+        }
+    } else {
+        fprintf(stderr, "gateway: HDMI display unavailable; continuing without preview\n");
+    }
 
     ret = capture_start();
     if (ret) {
