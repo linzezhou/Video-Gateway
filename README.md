@@ -1,84 +1,266 @@
-# Video Gateway
 
-Zero-copy, low-latency video gateway on a Raspberry Pi 4. The data path is:
+# Zero-Copy Low-Latency Video Gateway
 
-```
-Camera Module 3 ─dmabuf─► libcamera ─dmabuf─► V4L2 H.264 encoder (/dev/video11) ─► RTP/UDP ─► Mac (GStreamer)
-                                       └─dmabuf─► DRM/KMS display (teammate, optional)
-```
+ECE 4725/5725 Final Project
 
-The application never copies a pixel. The encoder reads the camera's dmabuf directly.
-`gateway_baseline` is the same program with one `memcpy` per frame, so the two can be compared.
+Team: Linze Zhou, Karan Keerthy
 
-## Source map
+## Project Overview
 
-| File | What it does |
-| --- | --- |
-| `include/frame.h` | `frame_t` (one camera frame), capture API, refcount API. This is the contract with the display module. |
-| `include/gateway.h` | Internal APIs: encoder, RTP, capture extras, display hooks. |
-| `src/capture.cpp` | libcamera: configure 1280x720 YUV420, a pool of 6 dmabufs, recycled Requests, `SensorTimestamp`. |
-| `src/bufmgr.c` | `frame_get` / `frame_put`: an atomic refcount. When it reaches 0, the buffer goes back to the camera. |
-| `src/encoder.c` | V4L2 M2M encoder. The OUTPUT queue uses `DMABUF` (zero-copy), or `MMAP` + `memcpy` under `-DBASELINE`. |
-| `src/rtp.c` | RFC 6184 packetizer: single-NAL packets plus FU-A fragments, sent with `sendmsg` without copying in user space. |
-| `src/main.c` | epoll loop over eventfd (frames), the encoder fd, timerfd (stats), signalfd (Ctrl+C), and the optional display fd. |
-| `tools/m2m_probe.c` | Week 0 encoder capability probe. |
+This project implements a low-latency live-video gateway
+on the Raspberry Pi 4 using a Camera Module 3.
 
-## Build (on the Pi)
+The camera captures 1280x720 video at 30 FPS. Frames
+are shared between two independent consumers:
 
-```bash
-cmake -B build && cmake --build build                         # performance runs
-cmake -B build-asan -DASAN=ON && cmake --build build-asan     # leak / memory-error checks
-```
+1. A local HDMI monitor using DRM/KMS.
+2. An H.264 encoder that streams video to a laptop.
 
-This builds three targets: `gateway` (zero-copy), `gateway_baseline` (the same code plus one `memcpy` per frame),
-and `m2m_probe`.
+The main objective is to minimize latency and CPU
+overhead by eliminating unnecessary video-frame copies.
 
-## Run
+## Video Pipeline
 
-Start the Mac receiver first, then the gateway on the Pi. Stop the reference pipeline before starting the
-gateway, because only one process can own the camera.
+Camera Module 3
+    |
+    v
+libcamera + ISP
+    |
+    v
+DMA-BUF frame manager
+    |
+    +----> DRM/KMS ----> HDMI Monitor
+    |
+    +----> V4L2 H.264 Encoder
+                   |
+                   v
+                RTP/UDP
+                   |
+                   v
+            Laptop Receiver
 
-```bash
-# Mac
-scripts/recv_mac.sh gst
+The same camera buffers are shared between hardware
+components without copying their pixel data.
 
-# Pi
-./build/gateway 192.168.1.142                  # Ctrl+C to stop
-./build/gateway -n -t 10                       # capture only, 10 s (no encoder, no network)
-./build/gateway -s 5000 -t 60 -c data/gw.csv 192.168.1.142   # latency run: 5 ms shutter, CSV of timestamps
-./build/gateway_baseline 192.168.1.142         # copy version, for the CPU comparison
-```
+## Hardware
 
-Options: `-p` port (5000), `-W/-H/-f` size and fps (1280x720@30), `-b` bitrate (10 Mbit/s), `-g` GOP (30),
-`-s` shutter in µs, `-t` seconds, `-c` CSV file.
+- Raspberry Pi 4 Model B
+- Raspberry Pi Camera Module 3
+- HDMI monitor
+- Micro-HDMI cable
+- Laptop connected to the Pi's network
 
-The program prints one line per second. The numbers below only illustrate the format; they are not measurements:
+## Software
 
-```
-[  12s] fps=30 drop=0 interval=33.3ms (33.2/33.4) inflight=1/6 | 9850 kbit/s enc_skip=0 rtp_err=0 | lat ms sensor>ingest 9.1 ingest>enc 7.4 enc>sent 0.21 total 16.7 (max 21.0)
-```
+- Debian 13
+- libcamera
+- libdrm / DRM/KMS
+- V4L2 H.264 encoder
+- C and C++
+- CMake
+- POSIX sockets
+- epoll
+- GStreamer
 
-| Field | Meaning |
-| --- | --- |
-| `drop` | Gaps in the camera sequence number. Non-zero means we held buffers too long. |
-| `inflight` | Camera buffers currently held by the gateway, out of the pool size. |
-| `enc_skip` | Frames skipped because all encoder input slots were busy. |
-| `rtp_err` | Packets the kernel refused: send buffer full, or the receiver is not running. |
-| `sensor>ingest` | Frame start at CSI to our callback: readout plus ISP. |
-| `ingest>enc` | Our callback to the encoded bitstream being ready: queueing plus encoding (plus the `memcpy` in baseline). |
-| `enc>sent` | Packetizing and `sendmsg` of the whole frame. |
-| `total` | Frame start to last packet sent: the on-Pi part of the glass-to-glass latency. |
+## Source Files
 
-## Measured buffer layout
+include/frame.h
+    Shared camera frame structure and buffer API.
 
-TODO: paste the `capture:` lines printed at startup (format, stride per plane, plane offsets, number of
-buffers) and the selected sensor mode (`LIBCAMERA_LOG_LEVELS=RPI:INFO ./build/gateway -n -t 3`).
+include/gateway.h
+    Internal gateway interfaces.
 
-## Measurements
+src/capture.cpp
+    Camera capture using libcamera.
 
-See `docs/week0.md` §Metrics for the calibrated targets. TODO after the runs:
+src/bufmgr.c
+    Atomic reference counting for frame buffers.
 
-- CPU: 3 runs × `pidstat -u -C 'gateway' 1 60` for `gateway` and for `gateway_baseline`, plus `mpstat 1 60`.
-  Compare with the reference total of 22.5% of one core.
-- Glass-to-glass: 20 photos, same method as week0 §A3, run with `-s 5000`.
-- Per-stage latency: summarize the `-c` CSV (mean and p95 for each stage).
+src/display.c
+    Zero-copy HDMI preview using DRM/KMS.
+
+src/encoder.c
+    Hardware H.264 encoding.
+
+src/rtp.c
+    RTP/UDP packet transmission.
+
+src/main.c
+    Main event loop and integration.
+
+## HDMI Display Implementation
+
+The display subsystem uses DRM/KMS with the Raspberry
+Pi 4's vc4 driver.
+
+At initialization, the program:
+
+1. Opens the vc4 DRM device.
+2. Finds a connected HDMI connector.
+3. Selects a compatible CRTC.
+4. Selects a primary display plane.
+5. Configures the output resolution.
+
+For each camera frame:
+
+1. Receives a frame_t pointer.
+2. Imports DMA-BUF file descriptors using
+   drmPrimeFDToHandle().
+3. Creates a DRM framebuffer using drmModeAddFB2().
+4. Submits the framebuffer with an atomic commit.
+5. Waits for page-flip completion.
+6. Releases the previous frame using frame_put().
+
+The display supports the YUV420 pixel format and
+NV12 as an alternative format.
+
+Frame strides and offsets come directly from
+the capture module.
+
+## Frame Buffer Management
+
+The camera uses a fixed pool of DMA-BUF buffers.
+
+Each consumer retains a reference to a buffer
+while using it.
+
+The HDMI display releases the previous frame only
+after a replacement page flip has completed.
+
+When all consumers have released a frame, it can
+be requeued to libcamera.
+
+This prevents the camera from overwriting buffers
+that are still being displayed or encoded.
+
+## HDMI Setup
+
+Connect the monitor to HDMI-A-1, the micro-HDMI
+connector next to the USB-C power input.
+
+Verify the connection:
+
+    modetest -M vc4 -c -e -p
+
+The output should show a connected HDMI connector,
+supported resolutions, CRTCs and display planes.
+
+The application selects the connector and plane
+automatically instead of hard-coding IDs.
+
+## Dependencies
+
+Install the required development libraries:
+
+    sudo apt install cmake pkg-config libdrm-dev
+
+The libcamera development package must also be
+installed on the Raspberry Pi.
+
+Do not perform a full operating system or kernel
+upgrade during the project, since the kernel
+version is frozen for latency measurements.
+
+## Build
+
+From the repository root:
+
+    cmake -S . -B build
+    cmake --build build -j2
+
+This produces:
+
+- gateway
+- gateway_baseline
+- m2m_probe
+
+## Test HDMI Preview
+
+Run:
+
+    ./build/gateway -n -t 15
+
+This starts the camera and attempts to display
+live video on the HDMI monitor for 15 seconds.
+
+The -n option disables the H.264 encoder and
+network transmission.
+
+Expected behavior:
+
+- The camera is detected.
+- The DRM device opens.
+- A connected HDMI output is selected.
+- The display shows live camera frames.
+- The program reports frame statistics.
+- Buffers are released during shutdown.
+
+If no HDMI monitor is connected, the gateway
+continues without the local preview.
+
+## Run HDMI and Laptop Streaming Together
+
+First start the receiver on the laptop:
+
+    scripts/recv_mac.sh gst
+
+Then run the gateway on the Pi:
+
+    ./build/gateway <LAPTOP_IP>
+
+Replace <LAPTOP_IP> with the laptop's IP address.
+
+Both the local HDMI display and the laptop should
+receive video from the same camera.
+
+## Performance Testing
+
+Target performance:
+
+- Resolution: 1280x720
+- Frame rate: 30 FPS
+- Low frame-drop rate
+- No unnecessary application pixel copies
+- Low CPU utilization
+- Low glass-to-glass latency
+
+Compare the zero-copy implementation:
+
+    ./build/gateway <LAPTOP_IP>
+
+With the baseline implementation:
+
+    ./build/gateway_baseline <LAPTOP_IP>
+
+The baseline intentionally copies camera data
+before feeding the encoder.
+
+Measure CPU utilization, frame drops, memory
+usage, and video latency.
+
+## Known Limitations
+
+- HDMI requires a connected monitor and DRM access.
+- The DRM implementation assumes ownership of the
+  selected display output.
+- Only one process can own the camera at a time.
+- The HDMI pipeline must be tested on the actual Pi.
+- Frame formats must match the supported DRM planes.
+- Performance targets are not yet verified.
+
+## Final Demo
+
+The final demonstration will show:
+
+1. Live camera video on an HDMI monitor.
+2. Simultaneous video streaming to a laptop.
+3. Low-latency frame delivery.
+4. Performance comparison between zero-copy and
+   memcpy-based implementations.
+5. Object recognition and transmission of information
+   associated with recognized images, if completed.
+
+The project demonstrates the integration of camera
+hardware, DMA-BUF sharing, DRM/KMS display,
+hardware encoding, and network communication in
+an embedded Linux system.
