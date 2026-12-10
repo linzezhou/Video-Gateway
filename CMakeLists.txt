@@ -17,6 +17,7 @@ find_package(Threads REQUIRED)
 
 pkg_check_modules(LIBCAMERA REQUIRED IMPORTED_TARGET libcamera)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
+pkg_check_modules(APRILTAG REQUIRED IMPORTED_TARGET apriltag)
 
 set(SRCS
     src/main.c
@@ -25,17 +26,19 @@ set(SRCS
     src/encoder.c
     src/rtp.c
     src/display.c
+    src/tag_game.c
 )
 
 foreach(tgt gateway gateway_baseline)
   add_executable(${tgt} ${SRCS})
   target_include_directories(${tgt} PRIVATE include)
   target_compile_options(${tgt} PRIVATE -Wall -Wextra)
-  target_link_libraries(${tgt} PRIVATE
-      PkgConfig::LIBCAMERA
-      PkgConfig::LIBDRM
+  target_link_libraries(${tgt} PRIVATE 
+      PkgConfig::LIBCAMERA 
+      PkgConfig::LIBDRM 
+      PkgConfig::APRILTAG 
       Threads::Threads
-  )
+      )
 
   if(ASAN)
     target_compile_options(${tgt} PRIVATE
