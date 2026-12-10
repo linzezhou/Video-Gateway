@@ -43,6 +43,8 @@
 
 #include "frame.h"
 #include "gateway.h"
+#include "tag_game.h"
+
 
 #ifdef BASELINE
 #define MODE_NAME "gateway_baseline (memcpy into encoder buffers)"
@@ -254,6 +256,8 @@ static int handle_frame(frame_t *f)
     t->seq = f->seq;
     t->valid = 1;
     memcpy(t->ts, f->ts_ns, sizeof t->ts);
+
+    tag_game_submit(f);
     
     /* Consumer 1: local display (only if the teammate's module is linked).
      * The reference we take here belongs to display (frame.h contract). */
@@ -418,9 +422,15 @@ int main(int argc, char **argv)
         fprintf(stderr, "gateway: HDMI display unavailable; continuing without preview\n");
     }
 
+    /* AprilTags: clue messages use UDP 6000, separate from RTP video.
+     * With -n, an optional receiver IP still enables the laptop console. */
+    if (o.host && tag_game_open(o.host, 6000, o.width, o.height))
+        fprintf(stderr, "gateway: AprilTag detection unavailable\n");
+
     ret = capture_start();
     if (ret) {
         fprintf(stderr, "gateway: capture_start failed: %s\n", strerror(-ret));
+        tag_game_close();
         capture_close();
         return 1;
     }
@@ -502,6 +512,7 @@ int main(int argc, char **argv)
     while ((f = queue_pop()) != NULL)
         frame_put(f);
     encoder_close();
+    tag_game_close();
     if (display_close)
         display_close();
     capture_get_info(&ci);
