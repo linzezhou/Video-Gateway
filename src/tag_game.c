@@ -255,7 +255,15 @@ void tag_game_submit(const frame_t *f)
     if (++G.count % 30 == 0) {
         send_message("HELLO", 0, 0);
         pthread_mutex_lock(&G.mu);
-        if (G.armed) send_message("ARMED", G.round_id, 0);
+        if (G.armed) {
+            send_message("ARMED", G.round_id, 0);
+            /* UDP may drop a clue, and a found tag is never detected as new
+             * again, so repeat every clue of this round once a second. The
+             * laptop ignores duplicates. */
+            for (int id = 0; id < 4; id++)
+                if (G.seen_mask & (1u << id))
+                    send_message("TAG", G.round_id, id);
+        }
         pthread_mutex_unlock(&G.mu);
     }
     if (G.count % FRAME_INTERVAL) return;

@@ -401,6 +401,16 @@ int display_open(uint32_t width,
         return -1;
     }
 
+    /* Only the DRM master may commit. If another process (a compositor such
+     * as labwc/Xorg, or a leftover gateway) holds master, every atomic commit
+     * fails with EACCES, so fail here once instead of once per frame. */
+    if (!drmIsMaster(D.fd) && drmSetMaster(D.fd)) {
+        fprintf(stderr,
+            "display: not DRM master; another process owns the display "
+            "(check: sudo fuser -v /dev/dri/card*)\n");
+        goto fail;
+    }
+
     if (drmSetClientCap(
             D.fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) ||
         drmSetClientCap(
