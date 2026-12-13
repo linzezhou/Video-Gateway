@@ -33,8 +33,8 @@ prints "waiting for Pi HELLO".
 
 Laptop, window version (pygame):
 
-    pip3 install pygame-ce 
-    python3 scripts/game_gui.py
+    python3 -m venv .venv && .venv/bin/pip install pygame-ce   # once
+    .venv/bin/python scripts/game_gui.py
 
 The console shows the riddle, the four clue cards filling in as tags are found, and
 clickable answers (keys A-D also work, Enter for the next question, R to
